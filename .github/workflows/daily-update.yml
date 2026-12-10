@@ -125,6 +125,7 @@ jobs:
           # 保存更新文件到临时目录
           cp odds_data.json /tmp/odds_data.json
           cp index.html /tmp/index.html
+          cp match_data.js /tmp/match_data.js
           cp version.txt /tmp/version.txt
           rm -rf /tmp/odds_history
           cp -r odds_history/ /tmp/odds_history/ 2>/dev/null || true
@@ -133,7 +134,7 @@ jobs:
           cp -r results_history/ /tmp/results_history/ 2>/dev/null || true
 
           # 1. 推送到 master
-          git add index.html odds_data.json version.txt
+          git add index.html match_data.js odds_data.json version.txt
           git add odds_history/ 2>/dev/null || true
           git add results_data.json 2>/dev/null || true
           git add results_history/ 2>/dev/null || true
@@ -147,13 +148,14 @@ jobs:
           git checkout gh-pages
           cp /tmp/odds_data.json odds_data.json
           cp /tmp/index.html index.html
+          cp /tmp/match_data.js match_data.js
           cp /tmp/version.txt version.txt
           mkdir -p odds_history
           cp -r /tmp/odds_history/* odds_history/ 2>/dev/null || true
           cp /tmp/results_data.json results_data.json
           mkdir -p results_history
           cp -r /tmp/results_history/* results_history/ 2>/dev/null || true
-          git add index.html odds_data.json version.txt
+          git add index.html match_data.js odds_data.json version.txt
           git add odds_history/ 2>/dev/null || true
           git add results_data.json 2>/dev/null || true
           git add results_history/ 2>/dev/null || true

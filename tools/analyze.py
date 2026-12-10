@@ -1,11 +1,11 @@
-"""读取index.html，分析第一场比赛（瑞士vs加拿大）的赔率数据结构。"""
+"""读取match_data.js，分析第一场比赛（瑞士vs加拿大）的赔率数据结构。"""
 import re
 import os
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-INDEX_HTML = os.path.join(BASE_DIR, 'index.html')
+MATCH_DATA_PATH = os.path.join(BASE_DIR, 'match_data.js')
 
-with open(INDEX_HTML, encoding='utf-8') as f:
+with open(MATCH_DATA_PATH, encoding='utf-8') as f:
     content = f.read()
 
 # Find the first game's data (瑞士 vs 加拿大)

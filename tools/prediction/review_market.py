@@ -7,7 +7,7 @@
   4) 指定日期的逐场对照明细。
 
 数据源：
-  - 市场：index.html 的 ODDS 块（`YYYY-MM-DD_主_客`，含 胜/平/负/让球/比分/总进球/半全场）
+  - 市场：match_data.js 的 ODDS 块（`YYYY-MM-DD_主_客`，含 胜/平/负/让球/比分/总进球/半全场）
   - 赛果：results_data.json + results_history/*.json（已修正主客方向）
   - 模型：predictions/<date>/pred_snapshot.json（09-05 起）
 
@@ -40,8 +40,8 @@ def load_json(path):
 
 
 def load_odds_block():
-    """从 index.html 读 ODDS 块（JS 对象字面量 → dict）。"""
-    html = open(os.path.join(ROOT, 'index.html'), encoding='utf-8').read()
+    """从 match_data.js 读 ODDS 块（JS 对象字面量 → dict）。"""
+    html = open(os.path.join(ROOT, 'match_data.js'), encoding='utf-8').read()
     m = re.search(r'const ODDS = (\{[\s\S]*?\n\});', html)
     if not m:
         return {}

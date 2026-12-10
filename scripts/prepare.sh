@@ -113,7 +113,7 @@ REPORT_PATH="$REPO_ROOT/predictions/${TODAY}/index.html"
 SCHEDULE_COUNT=$(REPO_ROOT="$REPO_ROOT" python3 -c "
 import re, datetime, os
 TODAY = datetime.date.today().isoformat()
-with open(os.path.join(os.environ['REPO_ROOT'], 'index.html'), 'r', encoding='utf-8') as f:
+with open(os.path.join(os.environ['REPO_ROOT'], 'match_data.js'), 'r', encoding='utf-8') as f:
     html = f.read()
 schedule_match = re.search(r'const SCHEDULE\s*=\s*\{([\s\S]*?)\};', html)
 if schedule_match:
@@ -158,7 +158,7 @@ TODAY = datetime.date.today().isoformat()
 REPO_ROOT = os.environ['REPO_ROOT']
 OUTPUT_FILE = os.path.join(REPO_ROOT, 'scripts', 'matches_data.json')
 
-with open(os.path.join(REPO_ROOT, 'index.html'), 'r', encoding='utf-8') as f:
+with open(os.path.join(REPO_ROOT, 'match_data.js'), 'r', encoding='utf-8') as f:
     html = f.read()
 
 # 3a: 从 SCHEDULE 提取当日比赛

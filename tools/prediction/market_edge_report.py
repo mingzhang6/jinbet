@@ -130,7 +130,7 @@ def conf_zj(diff):
     return "高" if a <= 0.60 else ("中" if a <= 1.00 else "低")
 
 
-# ---------------- 读当日 index.html 的盘口 ----------------
+# ---------------- 读当日 match_data.js 的盘口 ----------------
 def load_js_var(src_path, var):
     html = open(src_path, encoding="utf-8").read()
     m = re.search(r"const " + var + r" = (\{[\s\S]*?\n\});", html)
@@ -147,8 +147,8 @@ def load_js_var(src_path, var):
         return {}
 
 
-odds_all = load_js_var(os.path.join(ROOT, "index.html"), "ODDS")
-sched = load_js_var(os.path.join(ROOT, "index.html"), "SCHEDULE")
+odds_all = load_js_var(os.path.join(ROOT, "match_data.js"), "ODDS")
+sched = load_js_var(os.path.join(ROOT, "match_data.js"), "SCHEDULE")
 
 dates = sorted({k.split("_")[0] for k in odds_all})
 if DATE is None:

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""从网易体育抓取赔率，替换index.html中的赛程和赔率数据，并更新odds_data.json。GitHub Actions每日调用。"""
+"""从网易体育抓取赔率，更新 match_data.js 中的赛程和赔率数据，并更新odds_data.json。GitHub Actions每日调用。"""
 import sys, os, json, re, subprocess, urllib.request
 
 sys.stdout = open(sys.stdout.fileno(), mode='w', encoding='utf-8', buffering=1)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-HTML_PATH = os.path.join(BASE_DIR, 'index.html')
+MATCH_DATA_PATH = os.path.join(BASE_DIR, 'match_data.js')
 
 # 竞彩联赛名称映射（当网易抓取数据中 league 为空时的兜底）
 LEAGUE_MAP = {
@@ -1054,7 +1054,7 @@ def push_to_gh_pages(commit_message='更新赔率数据（网易）', extra_file
 
     # --- 第一部分：master 提交 + push ---
     if sync_master_first:
-        files = ['index.html', 'odds_data.json']
+        files = ['index.html', 'match_data.js', 'odds_data.json']
         if extra_files:
             files.extend(extra_files)
         # 过滤不存在的文件，避免 add 报错
@@ -1113,6 +1113,7 @@ def push_to_gh_pages(commit_message='更新赔率数据（网易）', extra_file
     # 从 master 取出允许出现在 gh-pages 的静态文件
     static_assets = [
         'index.html',
+        'match_data.js',
         'odds_data.json',
         'results_data.json',
         'favicon.ico', 'favicon.png', 'favicon.svg',
@@ -1168,11 +1169,11 @@ def main():
     print('  从彩票网站获取赔率数据')
     print('=' * 60)
 
-    with open(HTML_PATH, 'r', encoding='utf-8') as f:
-        html_content = f.read()
+    with open(MATCH_DATA_PATH, 'r', encoding='utf-8') as f:
+        data_source = f.read()
 
     schedule_pattern = r'const SCHEDULE = \{([\s\S]*?)\};'
-    match = re.search(schedule_pattern, html_content)
+    match = re.search(schedule_pattern, data_source)
 
     if not match:
         print('[错误] 未找到 SCHEDULE 定义')
@@ -1542,9 +1543,9 @@ def main():
                     g['league'] = LEAGUE_MAP[g['away']]
     print(f'    合并后赛程: {len(schedule)} 个日期')
 
-    # 从现有 index.html 提取已有的 ODDS 数据
+    # 从 match_data.js 提取已有的 ODDS 数据
     odds_pattern = r'const ODDS = \{([\s\S]*?)\};'
-    odds_match = re.search(odds_pattern, html_content)
+    odds_match = re.search(odds_pattern, data_source)
     existing_odds = {}
     if odds_match:
         odds_str = '{' + odds_match.group(1) + '}'
@@ -1972,15 +1973,14 @@ def main():
     else:
         print('\n[ODDS 去重] 未发现空赔率别名行')
 
-    print('\n[4/4] 更新 index.html...')
-    new_html = update_html_schedule(html_content, schedule)
-    new_html = update_html_odds(new_html, schedule, merged_odds)
-    new_html = update_localstorage_injection(new_html, matched_odds)
+    print('\n[4/4] 更新 match_data.js...')
+    updated_source = update_html_schedule(data_source, schedule)
+    updated_source = update_html_odds(updated_source, schedule, merged_odds)
 
-    with open(HTML_PATH, 'w', encoding='utf-8') as f:
-        f.write(new_html)
+    with open(MATCH_DATA_PATH, 'w', encoding='utf-8') as f:
+        f.write(updated_source)
 
-    print('  ✅ index.html 已更新')
+    print('  ✅ match_data.js 已更新')
 
     print('\n[5/5] 更新 odds_data.json...')
     update_odds_json(merged_odds)
@@ -2641,7 +2641,7 @@ def parse_results_json(json_text):
 
 
 def update_html_results(html_content, results_data):
-    """更新 index.html 中的 RESULTS 变量"""
+    """更新 match_data.js 中的 RESULTS 变量"""
     results_pattern = r'const RESULTS = \{[\s\S]*?\n\};'
 
     results_str = "const RESULTS = {\n"
@@ -2833,8 +2833,8 @@ def fetch_and_save_results(days_back=7, archive_days=7):
     print(f'  获取赛果数据（网易主源 / 体彩备用，回溯 {days_back} 天）')
     print('=' * 60)
 
-    with open(HTML_PATH, 'r', encoding='utf-8') as f:
-        html_content = f.read()
+    with open(MATCH_DATA_PATH, 'r', encoding='utf-8') as f:
+        data_source = f.read()
 
     # 抓取赛果：网易为主源，体彩为备用
     print('\n[1/3] 获取赛果数据（网易主源）...')
@@ -2883,14 +2883,14 @@ def fetch_and_save_results(days_back=7, archive_days=7):
 
     # 读取已有赛果：**优先 results_data.json**（完整字段库，26 字段）
     #
-    # 坑（2026-10-23 定位）：原实现只从 index.html 内联的 `const RESULTS` 反解，
+    # 坑（2026-10-23 定位）：原实现只从旧版 HTML 内嵌的 `const RESULTS` 反解，
     # 而 update_html_results() 只写 15 个字段（halfScore/fullScore/winFlag/handicap/
     # league/leagueAbbr/home/away/matchId/matchNumStr/matchNo/status/胜/平/负），
     # 不含 score/hda*/hhda*/让球/比分/总进球/半全场。以它为 existing 会导致：
     #   ① 合并写回 results_data.json 时把历史条目静默降级（实测 3242 条只剩 15 字段、
     #      183 条只剩 12 字段，只有最近一批完整）；
     #   ② 变更判定把"字段缺失"误判成"更新"，每天误报 100+ 条更新并推空提交。
-    # 所以基准必须是落盘的完整库，index.html 仅在 results_data.json 缺失时兜底。
+    # 所以基准必须是落盘的完整库，match_data.js 仅在 results_data.json 缺失时兜底。
     existing_results = {}
     _rd_path = os.path.join(BASE_DIR, 'results_data.json')
     if os.path.exists(_rd_path):
@@ -2899,12 +2899,12 @@ def fetch_and_save_results(days_back=7, archive_days=7):
                 existing_results = json.load(_rd_f) or {}
             print(f'  原有赛果（results_data.json）: {len(existing_results)} 条')
         except Exception as _e:
-            print(f'  ⚠️ results_data.json 读取失败({_e})，回退 index.html')
+            print(f'  ⚠️ results_data.json 读取失败({_e})，回退 match_data.js')
             existing_results = {}
 
     if not existing_results:
         results_pattern = r'const RESULTS = \{([\s\S]*?)\};'
-        match = re.search(results_pattern, html_content)
+        match = re.search(results_pattern, data_source)
         if match:
             results_str = '{' + match.group(1) + '}'
             try:
@@ -2918,7 +2918,7 @@ def fetch_and_save_results(days_back=7, archive_days=7):
     def _norm(v):
         """归一化字段值后再比较。
 
-        坑（2026-10-23 实测）：existing_results 是从 index.html 内联的 `const RESULTS`
+        坑（2026-10-23 实测）：existing_results 是从旧版 HTML 内嵌的 `const RESULTS`
         反解出来的，那里所有值都被格式化成字符串（"胜": '4.05'）；而 API 返回的是数字
         4.05 —— 直接 `old != val` 会把同一个值判成"变化"，导致每天误报 109 条更新、
         每天推一次空提交。所以数字/数字字符串统一按数值比。
@@ -3000,7 +3000,7 @@ def fetch_and_save_results(days_back=7, archive_days=7):
     # 选键优先按 SCHEDULE（体彩官方 homeTeamAllName，方向权威）对齐，再比比分/赔率完整度。
     _sched_dir = {}
     try:
-        _m = re.search(r'const SCHEDULE = (\{[\s\S]*?\n\});', html_content)
+        _m = re.search(r'const SCHEDULE = (\{[\s\S]*?\n\});', data_source)
         if _m:
             _obj = json.loads(parse_js_obj_to_json(_m.group(1)))
             if isinstance(_obj, dict):
@@ -3061,7 +3061,7 @@ def fetch_and_save_results(days_back=7, archive_days=7):
         id_count_before = 0
         id_count_after = 0
         schedule_before_pattern = r'const SCHEDULE = \{([\s\S]*?)\};'
-        sm = re.search(schedule_before_pattern, html_content)
+        sm = re.search(schedule_before_pattern, data_source)
         if sm:
             sched_str = '{' + sm.group(1) + '}'
             sched_json_str = parse_js_obj_to_json(sched_str)
@@ -3108,15 +3108,15 @@ def fetch_and_save_results(days_back=7, archive_days=7):
             if id_count_after > 0:
                 schedule_js = schedule_to_js(schedule)
                 full_schedule_decl = f'const SCHEDULE = {schedule_js};'
-                html_content = re.sub(schedule_before_pattern, lambda _: full_schedule_decl, html_content, count=1)
+                data_source = re.sub(schedule_before_pattern, lambda _: full_schedule_decl, data_source, count=1)
                 print(f'  ✅ 编号回填：补了 {id_count_after} 场缺失matchNumStr（之前SCHEDULE有编号共 {id_count_before} 场）')
 
-    # === 从 merged_results 中提取赔率同步写入 ODDS（index.html 内联 + odds_data.json） ===
+    # === 从 merged_results 中提取赔率同步写入 ODDS（match_data.js + odds_data.json） ===
     # 赛果API已经通过 playMap 拿到了 2026 全年的 HDA / HHDA / 比分 / 总进球 / 半全场 赔率，
     # 需要同步到 ODDS 让「赔率管理」页面能直接展示（而不只是 RESULTS 里有）
     print('\n[3/4] 从赛果提取历史赔率并同步到 ODDS...')
     odds_pattern = r'const ODDS = \{([\s\S]*?)\};'
-    odds_match = re.search(odds_pattern, html_content)
+    odds_match = re.search(odds_pattern, data_source)
     existing_odds = {}
     if odds_match:
         existing_odds_str = '{' + odds_match.group(1) + '}'
@@ -3234,9 +3234,9 @@ def fetch_and_save_results(days_back=7, archive_days=7):
     if _removed_twins:
         print(f'  [DEDUP] ODDS 反向孪生键清理: 移除 {len(_removed_twins)} 条（保留官方方向键）')
 
-    # 写回 index.html 的 ODDS 内联常量
+    # 写回 match_data.js 的 ODDS 常量
     odds_js = json.dumps(existing_odds, ensure_ascii=False, indent=2)
-    html_content = re.sub(odds_pattern, f'const ODDS = {odds_js};', html_content, count=1)
+    data_source = re.sub(odds_pattern, f'const ODDS = {odds_js};', data_source, count=1)
 
     # 同步写入 odds_data.json (前端 fetch('odds_data.json') 读取)
     import time as _time
@@ -3269,14 +3269,14 @@ def fetch_and_save_results(days_back=7, archive_days=7):
     }
     with open(os.path.join(BASE_DIR, 'odds_data.json'), 'w', encoding='utf-8') as f:
         json.dump(odds_json_full, f, ensure_ascii=False, indent=2)
-    print('  ✅ ODDS 内联(index.html) + odds_data.json 已同步')
+    print('  ✅ match_data.js + odds_data.json 已同步')
 
-    print('\n[4/4] 更新 index.html 中的赛果数据...')
-    html_content = update_html_results(html_content, merged_results)
+    print('\n[4/4] 更新 match_data.js 中的赛果数据...')
+    data_source = update_html_results(data_source, merged_results)
 
-    with open(HTML_PATH, 'w', encoding='utf-8') as f:
-        f.write(html_content)
-    print('  ✅ index.html 已更新')
+    with open(MATCH_DATA_PATH, 'w', encoding='utf-8') as f:
+        f.write(data_source)
+    print('  ✅ match_data.js 已更新')
 
     # 保存JSON
     save_results_json(merged_results)
@@ -3308,6 +3308,7 @@ if __name__ == '__main__':
     exit_code = 0
     results_files = [
         'index.html',
+        'match_data.js',
         'results_data.json',
         'results_history/',
         'odds_history/',
@@ -3391,7 +3392,7 @@ if __name__ == '__main__':
                 print('  请检查网易jczq赛果页+体彩赛果API状态，稍后重试')
             exit_code = 1
         elif not no_push:
-            # 关键修复：fetch_and_save_results 修改了 index.html / results_data.json / 归档目录后
+            # 关键修复：fetch_and_save_results 修改了 match_data.js / results_data.json / 归档目录后
             # 必须再次 commit+push 到 master 和 gh-pages，否则赛果只存在本地文件不会上线。
             # 这是今天 8-12 三场赛果"看起来没录上"的直接根因。
             pushed = push_to_gh_pages(

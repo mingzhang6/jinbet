@@ -68,7 +68,7 @@ def onex2_from_scores(sc):
 
 
 def main():
-    h = open(os.path.join(ROOT, 'index.html'), encoding='utf-8').read()
+    h = open(os.path.join(ROOT, 'match_data.js'), encoding='utf-8').read()
     odds = json.loads(re.search(r'const ODDS\s*=\s*(\{.*?\});', h, re.S).group(1))
 
     both = miss_1x2 = no_scores = 0

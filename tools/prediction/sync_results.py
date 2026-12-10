@@ -6,7 +6,7 @@
   1. `push_to_gh_pages()` 硬性要求当前分支是 master，但本仓库日常工作在 gh-pages，
      且本地 master 落后云端 126 个提交 —— 切过去跑会拿旧文件覆盖工作区，属于高危操作。
      所以这里用 `--no-push` 只做抓取落盘，推送由本脚本按 gh-pages 的正确姿势完成。
-  2. 赛果链路每次都会重写 index.html 的 ODDS 内联与 odds_data.json（含 updated 时间戳），
+  2. 赛果链路每次都会重写 match_data.js 的 ODDS与 odds_data.json（含 updated 时间戳），
      即使没有任何新赛果也会产生 diff。必须靠 update_odds_net.py 输出的 `[变更判定]`
      判断有没有真赛果变化，无变化就不提交，避免每天一条空提交。
 
@@ -24,7 +24,7 @@ BRANCH = "gh-pages"
 
 # 只提交赛果链路的产物；严禁 add -A（会把 _ 开头的调试脚本、记忆文件一起带进去）
 # version.txt 是缓存刷新号，赛果落盘会自增，必须跟数据一起走，否则线上不刷新
-RESULT_FILES = ["index.html", "results_data.json", "results_history", "odds_history", "version.txt"]
+RESULT_FILES = ["index.html", "match_data.js", "results_data.json", "results_history", "odds_history", "version.txt"]
 
 # 本脚本自己的提交信息前缀，用于识别「上次未推送的补录提交」
 OWN_COMMIT_PREFIX = "data: 赛果补录"
@@ -157,7 +157,7 @@ def align_to_remote():
     为什么必须先对齐（这是连续三天推送失败的根因）：
       本地克隆长期落后远端若干次「自动更新赔率+赛果」提交。若直接在旧基线上重算赛果
       再推送，必然 non-fast-forward；此时 rebase 要把本次补录的 diff 重放到远端，
-      而两侧同时改 index.html / results_data.json / results_history/ —— 数据类 JSON
+      而两侧同时改 match_data.js / results_data.json / results_history/ —— 数据类 JSON
       无法自动合并，rebase 恒失败（10-24、10-25、10-26 同一现象）。
 
     正确姿势是「先站到远端基线上再算」：赛果来自口径稳定的上游 API，同一天重算结果

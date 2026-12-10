@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本地版 prepare.sh 步骤3：从 index.html 提取当日比赛与赔率。
+"""本地版 prepare.sh 步骤3：从 match_data.js 提取当日比赛与赔率。
 
 适配 Windows 本地路径（原脚本硬编码 /workspace）。
 输出: scripts/matches_data.json
@@ -25,12 +25,12 @@ def _repo_root(start=_SCRIPT_DIR):
     return start
 
 BASE = _repo_root()
-HTML = os.path.join(BASE, "index.html")
+MATCH_DATA_PATH = os.path.join(BASE, "match_data.js")
 OUTPUT = os.path.join(BASE, "scripts", "matches_data.json")
 
 print(f"今天日期: {TODAY}")
 
-with open(HTML, "r", encoding="utf-8") as f:
+with open(MATCH_DATA_PATH, "r", encoding="utf-8") as f:
     html = f.read()
 
 # 提取当日比赛

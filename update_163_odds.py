@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
-"""从网易竞彩页面抓取所有玩法赔率（胜平负/让球/比分/总进球/半全场），转换格式后注入index.html的localStorage初始化代码。"""
+"""从网易竞彩页面抓取所有玩法赔率（胜平负/让球/比分/总进球/半全场），转换格式后写入独立的 odds_data.js 和 odds_data.json。"""
 
-import re, json, html, sys, os, argparse, datetime, urllib.request, urllib.error
+import re, json, html, sys, os, argparse, datetime, tempfile, urllib.request
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 # ── 配置 ──────────────────────────────────
-LOCAL_HTML   = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'index.html')
-BACKUP_DIR   = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'odds_backup')
 LOG_FILE     = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'odds_update.log')
 ODDS_JSON    = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'odds_data.json')
-STORAGE_KEY  = 'jinbet_odds_v738'        # 与 HTML 内的一致
-BETS_KEY     = 'jinbet_bets_v737'        # 投注记录 key
+ODDS_JS      = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'odds_data.js')
 # ────────────────────────────────────────────
 
 def log(msg):
@@ -120,7 +117,6 @@ def extract_matches(html_content):
                 'home':      nget(home, 'teamName'),
                 'guest':     nget(guest, 'teamName'),
                 'match_time': nget(raw, 'matchTime'),
-                'date':      nget(raw, 'matchTime'),
                 'plays':     plays,
             })
     return matches
@@ -255,15 +251,7 @@ def normalize_team(name):
         return name
     return TEAM_ALIAS.get(name, name)
 
-def vs_to_date_key(vs_key, match_data=None):
-    if match_data and match_data.get('date'):
-        date_str = match_data['date'][:10]
-        if ' vs ' in vs_key:
-            h, g = vs_key.split(' vs ', 1)
-            h_norm = normalize_team(h)
-            g_norm = normalize_team(g)
-            return date_str + '_' + h_norm + '_' + g_norm
-    
+def vs_to_date_key(vs_key):
     if ' vs ' in vs_key:
         h, g = vs_key.split(' vs ', 1)
         h_norm = normalize_team(h)
@@ -290,35 +278,25 @@ def vs_to_date_key(vs_key, match_data=None):
     return None
 
 def convert_to_odds_data(matches_163):
-    """
-    网易数据 → 本地 oddsData 格式
-
-    本地格式:
-      oddsData = {
-        "瑞士 vs 加拿大": {
-          '胜': '2.21', '平': '2.71', '负': '3.25',
-          '让球': [{handicap:'-1', '胜':'4.7', '平':'3.86', '负':'1.52'}],
-          '比分': {'1:0':'8.25', '2:0':'10.5', ...},
-          '总进球': {'0':'8', '1':'4.8', ...},
-'半全场': {'胜胜':'3.85', ...}
-        },
-        ...
-      }
-    """
+    """同时构建 JS 日期键和原 JSON 对阵键。"""
     odds_data = {}
-    match_order = []
+    legacy_odds_data = {}
 
     for m in matches_163:
         h = m['home']
         g = m['guest']
         if not h or not g:
             continue
-        key = f"{h} vs {g}"
-        match_order.append(key)
-        plays = m['plays']
+        match_time = m.get('match_time')
+        if isinstance(match_time, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', match_time[:10]):
+            date_key = f"{match_time[:10]}_{normalize_team(h)}_{normalize_team(g)}"
+        else:
+            date_key = vs_to_date_key(f"{h} vs {g}")
+            if date_key is None:
+                log(f"无法确定比赛日期，跳过: {h} vs {g}")
+                continue
 
-        date_str = m.get('match_time', '')[:10]
-        date_key = f"{date_str}_{normalize_team(h)}_{normalize_team(g)}"
+        plays = m['plays']
         league = detect_league(h, g, m.get('jc_num', ''))
 
         entry = {
@@ -366,183 +344,66 @@ def convert_to_odds_data(matches_163):
         for name, odds in fbqc.get('items', {}).items():
             entry['半全场'][name] = odds
 
-        odds_data[key] = entry
-        entry['date_key'] = date_key
+        odds_data[date_key] = entry
+        legacy_odds_data[f"{h} vs {g}"] = {**entry, 'date_key': date_key}
 
-    return odds_data, match_order
+    return odds_data, legacy_odds_data
 
-# ── 写入 odds_data.json（供在线 fallback 读取）───────────
-def write_odds_json(odds_data):
-    """
-    odds_data: {"主队 vs 客队": {胜,平,负,让球,比分,...}, ...}
-    写入到项目根目录的 odds_data.json，格式：
-      {"updated": "...", "count": N, "data": {vs_key: {...}}}
-    """
-    now_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
-    out = {
-        "updated": now_str,
-        "count": len(odds_data),
-        "data": odds_data
-    }
+
+ODDS_JS_PREFIX = 'globalThis.JINBET_ODDS = '
+
+
+def read_odds_js():
     try:
-        with open(ODDS_JSON, 'w', encoding='utf-8') as f:
-            json.dump(out, f, ensure_ascii=False, indent=2)
-        log(f"✅ 已写入 odds_data.json（{len(odds_data)} 场，更新: {now_str}）")
-        return True
-    except Exception as e:
-        log(f"❌ 写入 odds_data.json 失败: {e}")
-        return False
+        with open(ODDS_JS, encoding='utf-8-sig') as file:
+            content = file.read().strip()
+    except FileNotFoundError:
+        return {}
 
-# ── 注入 HTML 文件 ─────────────────────────
+    if not content.startswith(ODDS_JS_PREFIX) or not content.endswith(';'):
+        raise ValueError("odds_data.js 格式无效")
+    snapshot = json.loads(content[len(ODDS_JS_PREFIX):-1])
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get('data'), dict):
+        raise ValueError("odds_data.js 缺少赔率数据")
+    return snapshot['data']
 
-def inject_into_html(odds_data, match_order, clear_bets=False):
-    """
-    把赔率数据注入 HTML 文件：
-    在 </script> 前插入 JS，直接给 oddsData 赋值并写入 localStorage
-    这样 init() → loadFromStorage() 会自动读到最新数据
-    """
-    if not os.path.exists(LOCAL_HTML):
-        log(f"❌ 文件不存在: {LOCAL_HTML}")
-        return False
 
-    with open(LOCAL_HTML, 'r', encoding='utf-8') as f:
-        content = f.read()
+def write_odds_files(odds_data, legacy_odds_data):
+    if not odds_data:
+        raise ValueError("没有可写入的比赛赔率")
 
-    # 清理旧的注入代码（防止重复注入）
-    import re
-    old_content_length = len(content)
-    content = re.sub(r'\n+// === 网易赔率[\s\S]*?// === 结束注入 ===\n', '\n', content)
-    cleaned_count = old_content_length - len(content)
-    if cleaned_count > 0:
-        log(f"  🧹 清理旧注入代码: 删除 {cleaned_count} 字符")
-
-    # ── 如果需要清空投注记录，同步清空 init() 中硬编码的 _injectedBets ──
-    # （init() 里会把 _injectedBets 赋值给 bets 并写回 localStorage，
-    #  导致单纯 removeItem 失效，必须同时清空这个硬编码数组）
-    if clear_bets:
-        marker = "var _injectedBets ="
-        ib_idx = content.find(marker)
-        if ib_idx != -1:
-            brk_start = content.find("[", ib_idx + len(marker))
-            if brk_start != -1:
-                stack = 1
-                i = brk_start + 1
-                in_str = None
-                esc = False
-                brk_end = -1
-                while i < len(content) and stack > 0:
-                    c = content[i]
-                    if in_str:
-                        if esc:
-                            esc = False
-                        elif c == "\\":
-                            esc = True
-                        elif c == in_str:
-                            in_str = None
-                    else:
-                        if c == '"' or c == "'":
-                            in_str = c
-                        elif c == "[":
-                            stack += 1
-                        elif c == "]":
-                            stack -= 1
-                            if stack == 0:
-                                brk_end = i
-                                break
-                    i += 1
-                if brk_end != -1:
-                    semi = content.find(";", brk_end)
-                    if semi != -1:
-                        replaced_len = semi + 1 - ib_idx
-                        log(f"  🗑  清空硬编码注入投注记录 (_injectedBets): 删除 {replaced_len} 字符")
-                        content = content[:ib_idx] + "var _injectedBets = [];" + content[semi+1:]
-
-    # 备份
-    os.makedirs(BACKUP_DIR, exist_ok=True)
-    ts = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-    backup_path = os.path.join(BACKUP_DIR, f"v7.90_backup_{ts}.html")
-    with open(backup_path, 'w', encoding='utf-8') as f:
-        f.write(content)
-    log(f"✅ 备份: {backup_path}")
-
-    # 把数据序列化为 JS 字面量（JSON 是合法 JS）
-    # 转换 key 格式：主队 vs 客队 → 日期_主队_客队
-    odds_date_fmt = {}
-    for k, v in odds_data.items():
-        date_key = v.get('date_key')
-        if date_key:
-            odds_date_fmt[date_key] = {k: v for k, v in v.items() if k != 'date_key'}
-        else:
-            new_key = vs_to_date_key(k)
-            if new_key:
-                odds_date_fmt[new_key] = {k: v for k, v in v.items() if k != 'date_key'}
-            else:
-                log("  ⚠️  无法匹配日期: " + k)
-    log(f"  日期格式转换: {len(odds_data)}场 → {len(odds_date_fmt)}场")
-    odds_json   = json.dumps(odds_date_fmt, ensure_ascii=False, indent=2)
-    order_json  = json.dumps(match_order, ensure_ascii=False)
-    now_str     = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
-    build_id    = datetime.datetime.now().strftime('%Y%m%d%H%M%S')
-    BUILD_KEY   = 'jinbet_build_id'
-
-    # 构造注入 JS（直接赋值，不用 JSON.parse）
-    # 注意：必须在 init() 调用之前执行，这样 loadFromStorage 才能读到新数据
-    # 最佳位置：在 <script> 标签内、init() 定义之后、init() 调用之前
-    clear_bets_js = ""
-    if clear_bets:
-        clear_bets_js = (
-            "    localStorage.removeItem('" + BETS_KEY + "');\n"
-            "    console.log('[清空] 投注记录已清空');\n"
-        )
-    inject_js = (
-        "\n// === 网易赔率自动注入（" + now_str + " / build:" + build_id + "）===\n"
-        "(function(){\n"
-        "  try {\n"
-        + clear_bets_js +
-        "    var CURRENT_BUILD = '" + build_id + "';\n"
-        "    var BUILD_KEY = '" + BUILD_KEY + "';\n"
-        "    var lastBuild = localStorage.getItem(BUILD_KEY);\n"
-        "    if (lastBuild && lastBuild !== CURRENT_BUILD) {\n"
-        "      // 检测到新版本 → 保存并强制刷新一次（绕过浏览器缓存）\n"
-        "      localStorage.setItem(BUILD_KEY, CURRENT_BUILD);\n"
-        "      console.log('[自动刷新] 版本变化 ' + lastBuild + ' → ' + CURRENT_BUILD + '，强制刷新');\n"
-        "      setTimeout(function() { try { location.reload(true); } catch(e) { location.reload(); } }, 30);\n"
-        "      return;\n"
-        "    }\n"
-        "    if (!lastBuild) { localStorage.setItem(BUILD_KEY, CURRENT_BUILD); }\n"
-        "    var data = " + odds_json + ";\n"
-        "    var order = " + order_json + ";\n"
-        "    localStorage.setItem('" + STORAGE_KEY + "', JSON.stringify(data));\n"
-        "    localStorage.setItem('" + STORAGE_KEY + "_order', JSON.stringify(order));\n"
-        "    console.log('[网易赔率] 已写入 localStorage，共' + Object.keys(data).length + '场 (build:' + CURRENT_BUILD + ')');\n"
-        "  } catch(e) {\n"
-        "    console.error('[网易赔率] 注入失败', e);\n"
-        "  }\n"
-        "})();\n"
-        "// === 结束注入 ===\n"
+    updated = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+    legacy_payload = json.dumps(
+        {'updated': updated, 'count': len(legacy_odds_data), 'data': legacy_odds_data},
+        ensure_ascii=False, indent=2
+    )
+    merged_odds = {**read_odds_js(), **odds_data}
+    js_payload = json.dumps(
+        {'updated': updated, 'count': len(merged_odds), 'data': merged_odds},
+        ensure_ascii=False, indent=2
     )
 
-    # 注入位置：在 init(); 调用前插入（init 在文件末尾）
-    # 找 "init();" 这一行，在它前面插入
-    init_call_pos = content.rfind('\ninit();\n')
-    if init_call_pos == -1:
-        # 备选：找 </script> 前插入（页面加载后执行，下次刷新生效）
-        init_call_pos = content.rfind('</script>')
-        if init_call_pos == -1:
-            log("❌ 未找到注入位置（init() 或 </script>）")
-            return False
-        log("⚠️  未找到 init() 调用，将注入到 </script> 前（下次刷新生效）")
+    write_odds_file(ODDS_JSON, legacy_payload)
+    write_odds_file(ODDS_JS, f"{ODDS_JS_PREFIX}{js_payload};\n")
 
-    new_content = content[:init_call_pos] + inject_js + content[init_call_pos:]
 
-    with open(LOCAL_HTML, 'w', encoding='utf-8') as f:
-        f.write(new_content)
+def write_odds_file(path, content):
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='w', encoding='utf-8', dir=os.path.dirname(path),
+            prefix='odds_data.', suffix='.tmp', delete=False
+        ) as temp_file:
+            temp_path = temp_file.name
+            temp_file.write(content)
+        os.replace(temp_path, path)
+        temp_path = None
+    finally:
+        if temp_path is not None:
+            os.unlink(temp_path)
 
-    log(f"✅ 已注入: {LOCAL_HTML}")
-    log(f"  赔率数据: {len(odds_data)} 场")
-    log(f"  比赛顺序: {len(match_order)} 场")
-    log(f"  ⚠️  请刷新浏览器页面（F5）使数据生效")
-    return True
+    log(f"已写入 {path}")
+
 
 # ── 定时任务配置 ─────────────────────────
 
@@ -570,8 +431,7 @@ def setup_cron():
 def main():
     parser = argparse.ArgumentParser(description='网易竞彩足球赔率自动更新')
     parser.add_argument('--cron', action='store_true', help='显示定时任务配置说明')
-    parser.add_argument('--test', action='store_true', help='仅测试解析，不写入文件')
-    parser.add_argument('--clear-bets', action='store_true', help='同时清空所有投注记录')
+    parser.add_argument('--test', action='store_true', help='测试抓取和转换，不写入赔率文件')
     args = parser.parse_args()
 
     if args.cron:
@@ -593,45 +453,15 @@ def main():
         matches = extract_matches(html_content)
         log(f"  ✅ 解析到 {len(matches)} 场比赛")
 
+        odds_data, legacy_odds_data = convert_to_odds_data(matches)
+        log(f"转换完成: {len(odds_data)} 场")
+
         if args.test:
-            log("【测试模式】仅解析，不写入文件")
-            for m in matches[:5]:
-                plays = list(m['plays'].keys())
-                log(f"  {m['jc_num']} {m['home']} vs {m['guest']} 玩法:{plays} 时间:{m.get('match_time')} 联赛:{m.get('league')}")
-            log(f"  ... 共 {len(matches)} 场")
-            # 也打印 vs_to_date_key 匹配情况
-            odds_data, match_order = convert_to_odds_data(matches)
-            for k in odds_data:
-                dk = vs_to_date_key(k)
-                status = "✅" if dk else "❌未匹配"
-                log(f"  {status} {k} -> {dk}")
+            for date_key, entry in list(odds_data.items())[:5]:
+                log(f"  {date_key} 联赛:{entry['league']}")
             return
 
-        # ③ 转换为本地格式
-        log("③ 转换为本地 oddsData 格式...")
-        odds_data, match_order = convert_to_odds_data(matches)
-        log(f"  ✅ 转换完成: {len(odds_data)} 场")
-        # 打印匹配情况
-        for k in odds_data:
-            dk = vs_to_date_key(k)
-            if not dk:
-                log(f"  ⚠️  未匹配日期: {k}")
-
-        # ③+ 写入 odds_data.json（GitHub Pages 在线 fallback）
-        write_odds_json(odds_data)
-
-        # ④ 注入 HTML 文件
-        log("④ 注入 HTML 文件...")
-        ok = inject_into_html(odds_data, match_order, clear_bets=args.clear_bets)
-
-        if ok:
-            log("✅ 全部完成!")
-            if args.clear_bets:
-                log(f"  🧹 已清空投注记录")
-            log(f"  请刷新浏览器页面（F5）")
-            log(f"  日志: tail -f {LOG_FILE}")
-        else:
-            log("❌ 注入失败")
+        write_odds_files(odds_data, legacy_odds_data)
 
     except Exception as e:
         log(f"❌ 执行失败: {e}")
