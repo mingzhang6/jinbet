@@ -1947,8 +1947,8 @@
                     <label style="font-size:11px;color:#374151;font-weight:600;">模型：</label>
                     <select id="aiModel" style="height:32px;padding:0 8px;border:1px solid #d1d5db;border-radius:8px;font-size:12px;background:#fff;flex:1;min-width:220px;">
                         <!-- 由 JS 动态根据 Provider 加载默认免费模型列表 -->
-                    </select>
-                    <button class="btn btn-cyan btn-sm" style="height:32px;font-size:12px;" onclick="saveAiSettings()">💾 保存</button>
+                    </select><input type="text" id="aiCustomModel" placeholder="自定义模型 ID（可选）" style="flex:1;min-width:180px;height:32px;padding:0 10px;border:1px solid #d1d5db;border-radius:8px;font-size:12px;" />
+                    <input type="url" id="aiBaseUrl" placeholder="OpenAI 兼容接口完整地址（可选）" style="flex:1;min-width:280px;height:32px;padding:0 10px;border:1px solid #d1d5db;border-radius:8px;font-size:12px;" /><button class="btn btn-cyan btn-sm" style="height:32px;font-size:12px;" onclick="saveAiSettings()">💾 保存</button>
                     <button class="btn btn-outline btn-sm" style="height:32px;font-size:12px;" onclick="clearAiSettings()">🔄 重置默认</button>
                     <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#4b5563;">
                         <input type="checkbox" id="aiForceMock" onchange="updateAiProviderBadge()" /> 强制本地模拟
@@ -2208,7 +2208,7 @@ function isNationalTeam(team) {
 // ================================================================
 //  核心存储
 // ================================================================
-const APP_VERSION = '7.113.1';
+const APP_VERSION = '7.114.0';
 const STORAGE_KEY_BETS = 'jinbet_bets_' + APP_VERSION.replace(/\./g, '');
 const STORAGE_KEY_ODDS = 'jinbet_odds_' + APP_VERSION.replace(/\./g, '');
 const STORAGE_KEY_LAST_VERSION = 'jinbet_last_version';
@@ -2217,8 +2217,10 @@ let oddsData = {};
 let editingId = null;
 let resultEditingId = null;
 let tempImages = [];
+const BETS_API_URL = '/api/bets';
+let betSaveChain = Promise.resolve();
 
-function loadFromStorage() {
+async function loadFromStorage() {
     try {
         const lastVersion = localStorage.getItem(STORAGE_KEY_LAST_VERSION);
         const isVersionChanged = lastVersion !== APP_VERSION;
@@ -2241,7 +2243,26 @@ function loadFromStorage() {
             localStorage.setItem('jinbet_force_update', '1');
         }
         const rawBets = localStorage.getItem(STORAGE_KEY_BETS);
-        bets = rawBets ? JSON.parse(rawBets) : [];
+        const legacyBets = rawBets ? JSON.parse(rawBets) : [];
+        try {
+            const response = await fetch(BETS_API_URL, { cache: 'no-store' });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const payload = await response.json();
+            if (!Array.isArray(payload.bets)) throw new Error('Invalid bets API response');
+            bets = payload.bets;
+            if (bets.length === 0 && legacyBets.length > 0) {
+                bets = legacyBets;
+                await persistBetsToDatabase();
+                localStorage.removeItem(STORAGE_KEY_BETS);
+                showToast('旧投注记录已导入 SQLite');
+            } else if (rawBets) {
+                localStorage.removeItem(STORAGE_KEY_BETS);
+            }
+        } catch (apiError) {
+            bets = legacyBets;
+            console.error('[SQLite] 投注记录 API 不可用，请启动本地服务。', apiError);
+            showToast('SQLite 服务未连接；请启动本地服务后刷新页面', true);
+        }
         bets = bets.map(b => {
             if (!b.games) b.games = [];
             if (!b.passCombos) b.passCombos = [];
@@ -2352,8 +2373,25 @@ function updateScheduleFromOdds() {
     }
 }
 function saveToStorage() {
-    localStorage.setItem(STORAGE_KEY_BETS, JSON.stringify(bets));
     localStorage.setItem(STORAGE_KEY_ODDS, JSON.stringify(oddsData));
+    persistBetsToDatabase().catch(function(error) {
+        console.error('[SQLite] 投注记录保存失败。', error);
+        showToast('投注记录未能保存到 SQLite，请检查本地服务连接', true);
+    });
+}
+
+function persistBetsToDatabase() {
+    const snapshot = JSON.stringify({ bets: bets });
+    betSaveChain = betSaveChain.catch(function() {}).then(async function() {
+        const response = await fetch(BETS_API_URL, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: snapshot
+        });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+    });
+    return betSaveChain;
 }
 
 // ================================================================
@@ -3990,6 +4028,8 @@ function _defaultAiSettings() {
         provider: AI_DEFAULT_PROVIDER,
         apiKey: AI_DEFAULT_API_KEY,
         model: AI_DEFAULT_MODEL,
+        customModel: '',
+        baseURL: '',
         forceMock: false
     };
 }
@@ -4051,6 +4091,8 @@ function loadAiSettings() {
         aiSettingsCache.apiKey = p.defaultKey || AI_DEFAULT_API_KEY;
     }
     if (!aiSettingsCache.model) aiSettingsCache.model = p.defaultModel || AI_DEFAULT_MODEL;
+    if (typeof aiSettingsCache.customModel !== 'string') aiSettingsCache.customModel = '';
+    if (typeof aiSettingsCache.baseURL !== 'string') aiSettingsCache.baseURL = '';
     if (typeof aiSettingsCache.forceMock !== 'boolean') aiSettingsCache.forceMock = false;
     return aiSettingsCache;
 }
@@ -4061,6 +4103,8 @@ function saveAiSettings() {
         provider: providerVal,
         apiKey: (document.getElementById('aiApiKey').value || '').trim() || p.defaultKey || '',
         model: (document.getElementById('aiModel').value || p.defaultModel || AI_DEFAULT_MODEL).trim(),
+        customModel: (document.getElementById('aiCustomModel').value || '').trim(),
+        baseURL: (document.getElementById('aiBaseUrl').value || '').trim(),
         forceMock: !!document.getElementById('aiForceMock').checked
     };
     localStorage.setItem(AI_STORAGE_KEY, JSON.stringify(s));
@@ -4076,6 +4120,8 @@ function clearAiSettings() {
     const pEl = document.getElementById('aiProvider');
     if (pEl) pEl.value = aiSettingsCache.provider;
     const apiEl = document.getElementById('aiApiKey'); if (apiEl) apiEl.value = aiSettingsCache.apiKey;
+    const customModelEl = document.getElementById('aiCustomModel'); if (customModelEl) customModelEl.value = '';
+    const baseUrlEl = document.getElementById('aiBaseUrl'); if (baseUrlEl) baseUrlEl.value = '';
     const fEl = document.getElementById('aiForceMock');  if (fEl) fEl.checked = aiSettingsCache.forceMock;
     // 刷新下拉
     refreshAiModelOptions(aiSettingsCache.model);
@@ -4090,6 +4136,8 @@ function toggleAiSettings() {
         const s = loadAiSettings();
         const pEl = document.getElementById('aiProvider'); if (pEl) pEl.value = s.provider || AI_DEFAULT_PROVIDER;
         const apiEl = document.getElementById('aiApiKey'); if (apiEl) apiEl.value = s.apiKey || '';
+        const customModelEl = document.getElementById('aiCustomModel'); if (customModelEl) customModelEl.value = s.customModel || '';
+        const baseUrlEl = document.getElementById('aiBaseUrl'); if (baseUrlEl) baseUrlEl.value = s.baseURL || '';
         const fEl = document.getElementById('aiForceMock');  if (fEl) fEl.checked = !!s.forceMock;
         refreshAiModelOptions(s.model);
         el.style.display = '';
@@ -4669,7 +4717,7 @@ async function callRealAiPredict(matches, date) {
     const p = AI_PROVIDERS[provider] || AI_PROVIDERS[AI_DEFAULT_PROVIDER];
     const prompt = buildAiPrompt(matches, date);
     const body = JSON.stringify({
-        model: s.model || p.defaultModel || AI_DEFAULT_MODEL,
+        model: s.customModel || s.model || p.defaultModel || AI_DEFAULT_MODEL,
         messages: [
             { role: 'system', content: prompt.system },
             { role: 'user',   content: prompt.user   }
@@ -4682,7 +4730,7 @@ async function callRealAiPredict(matches, date) {
     // 超时：比赛多时默认 75 秒（之前 45s 太短，10 场比赛容易超时）
     const t = setTimeout(() => ctrl.abort(), 75000);
     try {
-        const resp = await fetch(p.baseURL, {
+        const resp = await fetch(s.baseURL || p.baseURL, {
             method: 'POST',
             signal: ctrl.signal,
             headers: {
@@ -5007,11 +5055,11 @@ async function runAiPrediction() {
     if (real) {
         let lastError = null;
         // 第 1 次：用当前设置
-        const attempts = [{ provider: s0.provider, model: s0.model, apiKey: s0.apiKey }];
+        const attempts = [{ provider: s0.provider, model: s0.customModel || s0.model, apiKey: s0.apiKey }];
         // 第 2 次：403 余额不足 / MODEL_NOT_FOUND → 在同一 Provider 的永久免费档里挑一个重试
         const pConfig = p0;
         const freeList = ((pConfig.freeModels || []).filter(function (o) { return /永久免费|^GLM-4-Flash|ERNIE-3.5|ERNIE-Speed|Qwen2\.5-7B|Qwen3-8B|7B|8B|R1-8B|Gemma2-9B|glm-4-flash|ernie-3\.5|ernie-speed/i.test(o.label || ''); }));
-        if (freeList && freeList.length > 0 && freeList[0].id !== (s0.model || '')) {
+        if (!s0.baseURL && !s0.customModel && freeList && freeList.length > 0 && freeList[0].id !== (s0.model || '')) {
             attempts.push({ provider: s0.provider, model: freeList[0].id, apiKey: s0.apiKey, _retry: true });
         }
         for (let i = 0; i < attempts.length; i++) {
@@ -5036,7 +5084,7 @@ async function runAiPrediction() {
                 const t = setTimeout(() => ctrl.abort(), 75000);
                 let aiArr;
                 try {
-                    const resp = await fetch(patchedProviderCfg.baseURL, {
+                    const resp = await fetch(s0.baseURL || patchedProviderCfg.baseURL, {
                         method: 'POST',
                         signal: ctrl.signal,
                         headers: {
@@ -8183,7 +8231,7 @@ function escapeHtml(str) {
 // ================================================================
 //  启动
 // ================================================================
-function init() {
+async function init() {
     // 日期格式化辅助
     const fmt = (d) => {
         const y = d.getFullYear();
@@ -8242,7 +8290,7 @@ function init() {
         }
     }
 
-    loadFromStorage();
+    await loadFromStorage();
 
     // 启动时全量 SCHEDULE 去重（按 matchId + 无序主客对），彻底消除主客颠倒的重复比赛
     (function dedupScheduleOnLoad() {

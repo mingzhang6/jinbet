@@ -17,6 +17,9 @@ __pycache__/
 # 赔率备份
 odds_backup/
 odds_update.log
+data/*.sqlite3
+data/*.sqlite3-shm
+data/*.sqlite3-wal
 
 # 编辑器 / IDE
 .vscode/
