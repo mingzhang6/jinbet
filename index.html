@@ -7178,6 +7178,7 @@ function updatePassCheckboxes() {
         cb.type = 'checkbox';
         cb.value = k;
         cb.className = 'pass-check';
+        cb.checked = editingId === null && k === 1;
         cb.addEventListener('change', calculateAll);
         label.appendChild(cb);
         label.appendChild(document.createTextNode(labels[k] || k + '关'));
