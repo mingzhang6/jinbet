@@ -797,6 +797,12 @@
             padding: 2px 0;
         }
         .game-detail-line:last-child { border-bottom: none; }
+        .bet-note {
+            margin-top: 6px;
+            line-height: 1.6;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
 
         .thumb-container {
             display: flex;
@@ -874,7 +880,8 @@
             margin-bottom: 5px;
         }
         .modal .form-group input,
-        .modal .form-group select {
+        .modal .form-group select,
+        .modal .form-group textarea {
             width: 100%;
             padding: 10px 14px;
             border: 1.5px solid var(--border);
@@ -887,8 +894,14 @@
             text-align: center;
             position: relative;
         }
+        .modal .form-group textarea {
+            height: auto;
+            text-align: left;
+            resize: vertical;
+        }
         .modal .form-group input:focus,
-        .modal .form-group select:focus {
+        .modal .form-group select:focus,
+        .modal .form-group textarea:focus {
             outline: none;
             border-color: var(--primary);
             background: #fff;
@@ -2098,6 +2111,10 @@
                 </div>
             </div>
             <div class="form-group">
+                <label for="betNote">备注（可选）</label>
+                <textarea id="betNote" rows="3"></textarea>
+            </div>
+            <div class="form-group">
                 <label>彩票贴图</label>
                 <div class="image-upload-area" onclick="document.getElementById('imageUploadInput').click()">
                     <span>📎 点击上传图片（支持多张）</span>
@@ -2208,7 +2225,7 @@ function isNationalTeam(team) {
 // ================================================================
 //  核心存储
 // ================================================================
-const APP_VERSION = '7.114.0';
+const APP_VERSION = '7.115.0';
 const STORAGE_KEY_BETS = 'jinbet_bets_' + APP_VERSION.replace(/\./g, '');
 const STORAGE_KEY_ODDS = 'jinbet_odds_' + APP_VERSION.replace(/\./g, '');
 const STORAGE_KEY_LAST_VERSION = 'jinbet_last_version';
@@ -7578,6 +7595,7 @@ function editBet(id) {
     document.getElementById('modalTitle').textContent = '编辑投注记录';
     document.getElementById('modalSubmitBtn').textContent = '更新';
     document.getElementById('editId').value = id;
+    document.getElementById('betNote').value = typeof bet.note === 'string' ? bet.note : '';
     document.getElementById('gameListContainer').innerHTML = '';
     if (bet.games && bet.games.length > 0) {
         bet.games.forEach(g => {
@@ -7635,6 +7653,7 @@ function saveBet(e) {
         totalSp: calcResult.totalSpSum || 0,
         winAmount: 0,
         games: games.map(g => ({ ...g, result: '', isWin: null })),
+        note: document.getElementById('betNote').value,
         images: tempImages.slice(),
         status: 'pending',
         comboWinAmounts: {},
@@ -7988,6 +8007,9 @@ function renderTable() {
             const numTag = g.matchNumStr ? `<span class="game-match-num-tag" style="vertical-align:middle;">${g.matchNumStr}</span>` : '';
             gameLines += `<span class="game-detail-line">${gi+1}. ${leagueTag}${numTag}${g.match}${handicapStr} [${g.playType}] ${optionsStr}${resultText}${winIcon}</span>`;
         });
+        const noteHtml = typeof bet.note === 'string' && bet.note.trim()
+            ? `<div class="bet-note"><strong>备注</strong> ${escapeHtml(bet.note)}</div>`
+            : '';
         const passLabels = bet.passCombos.map(k => k === 1 || k === '单关' ? '单关' : k + '关').join(',');
         const totalMultiplier = (bet.persons || []).reduce((s, p) => s + p.multiplier, 0);
         let thumbHtml = '';
@@ -8018,7 +8040,7 @@ function renderTable() {
         html += `
             <tr>
                 <td>${idx+1}</td>
-                <td style="max-width:320px;font-size:12px;">${gameLines}</td>
+                <td style="max-width:320px;font-size:12px;">${gameLines}${noteHtml}</td>
                 <td style="text-align:center;">${escapeHtml(passLabels) || '—'}</td>
                 <td style="text-align:center;">${bet.totalUnits || 0}</td>
                 <td style="text-align:center;">${totalMultiplier}</td>
