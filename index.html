@@ -1280,6 +1280,11 @@
             gap: 4px;
             align-items: center;
         }
+        .team-container .game-league {
+            width: 90px;
+            min-width: 65px;
+            flex: 0 1 90px;
+        }
         .team-container .game-league-tag {
             display: inline-block;
             background: #f59e0b;
@@ -1890,6 +1895,14 @@
             </div>
         </div>
     </header>
+
+    <div class="status-filter" style="flex-wrap:wrap;">
+        <label for="leagueFilter">赛事系列：</label>
+        <select id="leagueFilter" onchange="renderAll()">
+            <option value="">全部赛事系列</option>
+        </select>
+        <span style="font-size:12px;color:#6b7280;">包含所选赛事系列的投注按整票展示及统计</span>
+    </div>
 
     <!-- ===== 统计卡片 ===== -->
     <div class="stats-grid" id="statsGrid">
@@ -3924,6 +3937,7 @@ function isOptionMatched(option, scoreStr, handicapStr, oddsObj) {
 //  AI 赛果预测（支持 多Provider 真实接口 + 本地模拟降级）
 // ================================================================
 const AI_STORAGE_KEY = 'jinbet_ai_settings_v2';
+const AI_KEYS_STORAGE_KEY = 'jinbet_ai_keys_v1';
 const AI_DATA_STORAGE_KEY = 'jinbet_ai_data_v1';
 
 // ------ 多 Provider 配置：每个 Provider 独立 baseURL + 默认免费模型 + 免费列表 + 获取 Key 链接 + 帮助文案 ------
@@ -4080,15 +4094,30 @@ function refreshAiModelOptions(preserveModelId) {
     // 刷新帮助文案
     if (helpEl) { helpEl.innerHTML = p.help || helpEl.innerHTML; }
 }
+function loadAiKeys() {
+    try {
+        const keys = JSON.parse(localStorage.getItem(AI_KEYS_STORAGE_KEY) || '{}');
+        return keys && typeof keys === 'object' && !Array.isArray(keys) ? keys : {};
+    } catch (e) { return {}; }
+}
+function saveAiKey(provider, key) {
+    if (!AI_PROVIDERS[provider]) return;
+    const keys = loadAiKeys();
+    keys[provider] = (key || '').trim();
+    localStorage.setItem(AI_KEYS_STORAGE_KEY, JSON.stringify(keys));
+}
+function getAiKey(provider) {
+    const keys = loadAiKeys();
+    return typeof keys[provider] === 'string' ? keys[provider] : (AI_PROVIDERS[provider]?.defaultKey || '');
+}
 function onAiProviderChange() {
     const pEl = document.getElementById('aiProvider'); if (!pEl) return;
+    const previous = aiSettingsCache && aiSettingsCache.provider;
+    const apiEl = document.getElementById('aiApiKey');
+    if (previous && apiEl) saveAiKey(previous, apiEl.value);
     const provider = pEl.value;
     const p = AI_PROVIDERS[provider] || AI_PROVIDERS[AI_DEFAULT_PROVIDER];
-    // 切换 Provider 时：若无 Key，自动填入该 Provider 默认 Key（一般只有 SiliconFlow 有默认）
-    const apiEl = document.getElementById('aiApiKey');
-    if (apiEl && p.defaultKey && (!apiEl.value || !apiEl.value.trim() || apiEl.value === AI_PROVIDERS[AI_DEFAULT_PROVIDER].defaultKey)) {
-        apiEl.value = p.defaultKey;
-    }
+    if (apiEl) apiEl.value = getAiKey(provider);
     refreshAiModelOptions(p.defaultModel);
     updateAiProviderBadge();
 }
@@ -4096,18 +4125,17 @@ function loadAiSettings() {
     try {
         const raw = localStorage.getItem(AI_STORAGE_KEY);
         aiSettingsCache = raw ? JSON.parse(raw) : _defaultAiSettings();
-    } catch (e) {
-        aiSettingsCache = _defaultAiSettings();
-    }
-    // 容错：字段缺失补默认值
+    } catch (e) { aiSettingsCache = _defaultAiSettings(); }
     if (!aiSettingsCache.provider || !AI_PROVIDERS[aiSettingsCache.provider]) aiSettingsCache.provider = AI_DEFAULT_PROVIDER;
-    const p = AI_PROVIDERS[aiSettingsCache.provider] || AI_PROVIDERS[AI_DEFAULT_PROVIDER];
-    if (!aiSettingsCache.apiKey) aiSettingsCache.apiKey = p.defaultKey || AI_DEFAULT_API_KEY;
-    // 如果 provider 有默认 Key（且当前字段为空），回落到该 Provider 默认
-    if (aiSettingsCache.apiKey && /sk-xxxxxxxx/.test(aiSettingsCache.apiKey)) {
-        aiSettingsCache.apiKey = p.defaultKey || AI_DEFAULT_API_KEY;
+    const p = AI_PROVIDERS[aiSettingsCache.provider];
+    const keys = loadAiKeys();
+    if (typeof aiSettingsCache.apiKey === 'string' && aiSettingsCache.apiKey && !Object.prototype.hasOwnProperty.call(keys, aiSettingsCache.provider)) {
+        keys[aiSettingsCache.provider] = aiSettingsCache.apiKey;
+        localStorage.setItem(AI_KEYS_STORAGE_KEY, JSON.stringify(keys));
     }
-    if (!aiSettingsCache.model) aiSettingsCache.model = p.defaultModel || AI_DEFAULT_MODEL;
+    aiSettingsCache.apiKey = typeof keys[aiSettingsCache.provider] === 'string' ? keys[aiSettingsCache.provider] : (p.defaultKey || '');
+    if (aiSettingsCache.apiKey && /sk-xxxxxxxx/.test(aiSettingsCache.apiKey)) aiSettingsCache.apiKey = p.defaultKey || '';
+    if (!aiSettingsCache.model) aiSettingsCache.model = p.defaultModel;
     if (typeof aiSettingsCache.customModel !== 'string') aiSettingsCache.customModel = '';
     if (typeof aiSettingsCache.baseURL !== 'string') aiSettingsCache.baseURL = '';
     if (typeof aiSettingsCache.forceMock !== 'boolean') aiSettingsCache.forceMock = false;
@@ -4116,9 +4144,10 @@ function loadAiSettings() {
 function saveAiSettings() {
     const providerVal = (document.getElementById('aiProvider').value || AI_DEFAULT_PROVIDER).trim();
     const p = AI_PROVIDERS[providerVal] || AI_PROVIDERS[AI_DEFAULT_PROVIDER];
+    const apiKey = (document.getElementById('aiApiKey').value || '').trim();
+    saveAiKey(providerVal, apiKey);
     const s = {
-        provider: providerVal,
-        apiKey: (document.getElementById('aiApiKey').value || '').trim() || p.defaultKey || '',
+        provider: providerVal, apiKey,
         model: (document.getElementById('aiModel').value || p.defaultModel || AI_DEFAULT_MODEL).trim(),
         customModel: (document.getElementById('aiCustomModel').value || '').trim(),
         baseURL: (document.getElementById('aiBaseUrl').value || '').trim(),
@@ -4127,23 +4156,21 @@ function saveAiSettings() {
     localStorage.setItem(AI_STORAGE_KEY, JSON.stringify(s));
     aiSettingsCache = s;
     updateAiProviderBadge();
-    showToast('✅ AI 设置已保存（本地，包含 Provider）');
+    showToast('✅ AI 设置已保存（各 Provider 的 Key 分别保存在本地）');
 }
 function clearAiSettings() {
     if (!confirm('确定重置 AI 设置吗？（将恢复为默认 Provider 和内置 Key）')) return;
     localStorage.removeItem(AI_STORAGE_KEY);
+    localStorage.removeItem(AI_KEYS_STORAGE_KEY);
     aiSettingsCache = _defaultAiSettings();
-    // 回填 UI
-    const pEl = document.getElementById('aiProvider');
-    if (pEl) pEl.value = aiSettingsCache.provider;
+    const pEl = document.getElementById('aiProvider'); if (pEl) pEl.value = aiSettingsCache.provider;
     const apiEl = document.getElementById('aiApiKey'); if (apiEl) apiEl.value = aiSettingsCache.apiKey;
     const customModelEl = document.getElementById('aiCustomModel'); if (customModelEl) customModelEl.value = '';
     const baseUrlEl = document.getElementById('aiBaseUrl'); if (baseUrlEl) baseUrlEl.value = '';
-    const fEl = document.getElementById('aiForceMock');  if (fEl) fEl.checked = aiSettingsCache.forceMock;
-    // 刷新下拉
+    const fEl = document.getElementById('aiForceMock'); if (fEl) fEl.checked = aiSettingsCache.forceMock;
     refreshAiModelOptions(aiSettingsCache.model);
     updateAiProviderBadge();
-    showToast('🔄 AI 设置已恢复默认（SiliconFlow + 内置Key + 7B免费档）');
+    showToast('🔄 AI 设置已恢复默认');
 }
 function toggleAiSettings() {
     const el = document.getElementById('aiSettings');
@@ -6810,12 +6837,11 @@ function addGameRow(home='', away='', playType='胜平负', handicapSign='0', ha
     const container = document.getElementById('gameListContainer');
     const div = document.createElement('div');
     div.className = 'game-item';
-    const leagueTag = league ? `<span class="game-league-tag">${league}</span>` : '';
     const idTag = matchNumStr ? `<span class="game-match-num-tag">${matchNumStr}</span>` : '';
     let html = `
         <div class="game-fields">
             <div class="team-container">
-                ${leagueTag}
+                <input type="text" class="game-league" placeholder="赛事系列" aria-label="赛事系列" autocomplete="off" />
                 ${idTag}
                 <input type="text" class="team-input game-home" placeholder="主队" value="${home}" autocomplete="off" />
                 <span class="vs">vs</span>
@@ -6865,6 +6891,7 @@ function addGameRow(home='', away='', playType='胜平负', handicapSign='0', ha
         <button type="button" class="remove-game" onclick="removeGameRow(this)" title="移除">✕</button>
     `;
     div.innerHTML = html;
+    div.querySelector('.game-league').value = league;
     const gameListContainer = document.getElementById('gameListContainer');
     // 如果容器里有分组，找到最后一个分组作为目标；否则直接加在容器里
     const groups = gameListContainer.querySelectorAll('.bet-date-group');
@@ -7070,8 +7097,8 @@ function getGameDataFromUI() {
         const away = item.querySelector('.game-away').value.trim();
         const match = home + ' vs ' + away;
         const playType = item.querySelector('.game-playType').value;
-        const leagueEl = item.querySelector('.game-league-tag');
-        const league = leagueEl ? leagueEl.textContent.trim() : '';
+        const leagueEl = item.querySelector('.game-league');
+        const league = leagueEl ? leagueEl.value.trim() : '';
         const numEl = item.querySelector('.game-match-num-tag');
         const matchNumStr = numEl ? numEl.textContent.trim() : '';
         const handicapContainer = item.querySelector('.handicap-container');
@@ -7564,6 +7591,7 @@ function openAddModal() {
     document.getElementById('gameListContainer').innerHTML = '';
     _betLoadedDates = [];
     document.getElementById('personTableBody').innerHTML = '';
+    addPersonRowToTable('A', 1);
     tempImages = [];
     renderImagePreviews();
 
@@ -7666,7 +7694,7 @@ function saveBet(e) {
             const oldGames = bets[idx].games || [];
             const newGames = data.games.map((g, i) => {
                 const old = oldGames[i] || {};
-                return { ...g, result: old.result || '', isWin: old.isWin !== undefined ? old.isWin : null };
+                return { ...g, result: old.result || '', resultNote: old.resultNote || '', isWin: old.isWin !== undefined ? old.isWin : null };
             });
             bets[idx] = { ...bets[idx], ...data, games: newGames };
         }
@@ -7750,6 +7778,17 @@ function openResultModal(id) {
         inputEl.dataset.idx = idx;
         controlDiv.appendChild(inputEl);
         div.appendChild(controlDiv);
+        const noteLabel = document.createElement('label');
+        noteLabel.textContent = '赛果备注';
+        noteLabel.style.cssText = 'display:block;margin-top:8px;font-size:12px;color:#6b7280;';
+        const noteInput = document.createElement('textarea');
+        noteInput.className = 'result-note';
+        noteInput.placeholder = '填写赛果备注（选填）';
+        noteInput.rows = 2;
+        noteInput.value = typeof g.resultNote === 'string' ? g.resultNote : '';
+        noteInput.style.cssText = 'display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:8px;border:1px solid #e5e7eb;border-radius:6px;resize:vertical;font:inherit;';
+        noteLabel.appendChild(noteInput);
+        div.appendChild(noteLabel);
         container.appendChild(div);
     });
     openModal('resultModal');
@@ -7789,6 +7828,7 @@ function saveResults() {
         if (control.tagName === 'SELECT') val = control.value;
         else if (control.tagName === 'INPUT') val = control.value.trim();
         bet.games[idx].result = val;
+        bet.games[idx].resultNote = item.querySelector('.result-note').value;
         const oddsObj = getOddsObjForGame(bet.games[idx]);
         ensureGameHandicap(bet.games[idx], oddsObj);
         const matched = bet.games[idx].options.some(o => matchOptionForGame(o.betOption, val, bet.games[idx], oddsObj));
@@ -7872,7 +7912,39 @@ function resetAllStatus() {
 // ================================================================
 //  渲染主页
 // ================================================================
+function getLeagueFilteredBets() {
+    const selected = document.getElementById('leagueFilter').value;
+    if (!selected) return bets;
+    // 使用前缀区分真实系列名称与“未分类”选项。
+    const league = selected === 'unclassified' ? '' : selected.slice(7);
+    return bets.filter(bet => (bet.games || []).some(g => (g.league || '').trim() === league));
+}
+function renderLeagueFilter() {
+    const select = document.getElementById('leagueFilter');
+    const previous = select.value;
+    const leagues = new Set();
+    let hasUnclassified = false;
+    bets.forEach(bet => (bet.games || []).forEach(g => {
+        const league = (g.league || '').trim();
+        if (league) leagues.add(league);
+        else hasUnclassified = true;
+    }));
+    select.innerHTML = '';
+    const addOption = (value, label) => {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = label;
+        select.appendChild(option);
+    };
+    addOption('', '全部赛事系列');
+    Array.from(leagues).sort((a, b) => a.localeCompare(b, 'zh-CN')).forEach(league => {
+        addOption('league:' + league, league);
+    });
+    if (hasUnclassified) addOption('unclassified', '未分类');
+    select.value = Array.from(select.options).some(option => option.value === previous) ? previous : '';
+}
 function renderAll() {
+    renderLeagueFilter();
     renderStats();
     renderPersonSummary();
     renderPersonDetail();
@@ -7880,9 +7952,10 @@ function renderAll() {
     renderTable();
 }
 function renderStats() {
-    const totalBets = bets.length;
-    const totalAmount = bets.reduce((s, b) => s + (b.totalAmount || 0), 0);
-    const totalWin = bets.reduce((s, b) => s + (b.winAmount || 0), 0);
+    const visibleBets = getLeagueFilteredBets();
+    const totalBets = visibleBets.length;
+    const totalAmount = visibleBets.reduce((s, b) => s + (b.totalAmount || 0), 0);
+    const totalWin = visibleBets.reduce((s, b) => s + (b.winAmount || 0), 0);
     const netProfit = totalWin - totalAmount;
     document.getElementById('totalBets').textContent = totalBets;
     document.getElementById('totalAmount').innerHTML = totalAmount.toFixed(2) + ' <span class="currency">元</span>';
@@ -7892,13 +7965,14 @@ function renderStats() {
     netEl.style.color = netProfit >= 0 ? '#2d6a4f' : '#e94560';
 }
 function renderPersonSummary() {
+    const visibleBets = getLeagueFilteredBets();
     const container = document.getElementById('personSummaryContainer');
-    if (bets.length === 0) {
+    if (visibleBets.length === 0) {
         container.innerHTML = '<div style="color:#9ca3af;font-size:14px;padding:8px 0;">暂无投注记录</div>';
         return;
     }
     const personMap = {};
-    bets.forEach(bet => {
+    visibleBets.forEach(bet => {
         (bet.persons || []).forEach(p => {
             if (!personMap[p.name]) personMap[p.name] = { totalBet: 0, totalWin: 0, multiplier: 0 };
             const totalMult = bet.persons.reduce((s, pp) => s + pp.multiplier, 0) || 1;
@@ -7920,14 +7994,15 @@ function renderPersonSummary() {
     container.innerHTML = html;
 }
 function renderPersonDetail() {
+    const visibleBets = getLeagueFilteredBets();
     const container = document.getElementById('personDetailContainer');
     const filterType = document.getElementById('detailFilterType').value;
     const filterVal = document.getElementById('detailFilterValue').value.trim().toLowerCase();
 
     let rows = [];
-    bets.forEach((bet, idx) => {
+    visibleBets.forEach((bet, idx) => {
         const totalMult = bet.persons.reduce((s, p) => s + p.multiplier, 0) || 1;
-        const ticketNo = idx + 1;
+        const ticketNo = bets.indexOf(bet) + 1;
         bet.persons.forEach(p => {
             const amount = (bet.totalAmount || 0) * (p.multiplier / totalMult);
             const win = (bet.winAmount || 0) * (p.multiplier / totalMult);
@@ -7975,11 +8050,13 @@ function renderPersonDetail() {
     container.innerHTML = html;
 }
 function renderCount() {
-    document.getElementById('recordCount').textContent = '共 ' + bets.length + ' 条记录';
+    const visibleBets = getLeagueFilteredBets();
+    document.getElementById('recordCount').textContent = '共 ' + visibleBets.length + ' 条记录';
 }
 function renderTable() {
+    const visibleBets = getLeagueFilteredBets();
     const filterValue = document.getElementById('statusFilter').value;
-    const filteredBets = filterValue === 'all' ? bets : bets.filter(b => b.status === filterValue);
+    const filteredBets = filterValue === 'all' ? visibleBets : visibleBets.filter(b => b.status === filterValue);
     const tbody = document.getElementById('betTableBody');
     if (filteredBets.length === 0) {
         tbody.innerHTML = `<tr class="empty-row"><td colspan="11">暂无匹配的记录</td></tr>`;
@@ -8004,9 +8081,12 @@ function renderTable() {
             const resultText = g.result ? ' 赛果:' + g.result : '';
             const winIcon = g.isWin === true ? ' ✅' : (g.isWin === false ? ' ❌' : '');
             const handicapStr = g.handicap ? ' 让' + g.handicap : '';
-            const leagueTag = g.league ? `<span class="game-league-tag">${g.league}</span>` : '';
+            const leagueTag = g.league ? `<span class="game-league-tag">${escapeHtml(g.league)}</span>` : '';
             const numTag = g.matchNumStr ? `<span class="game-match-num-tag" style="vertical-align:middle;">${g.matchNumStr}</span>` : '';
             gameLines += `<span class="game-detail-line">${gi+1}. ${leagueTag}${numTag}${g.match}${handicapStr} [${g.playType}] ${optionsStr}${resultText}${winIcon}</span>`;
+            if (typeof g.resultNote === 'string' && g.resultNote.trim()) {
+                gameLines += `<span class="game-detail-line" style="white-space:pre-wrap;color:#6b7280;">赛果备注：${escapeHtml(g.resultNote)}</span>`;
+            }
         });
         const noteHtml = typeof bet.note === 'string' && bet.note.trim()
             ? `<div class="bet-note"><strong>备注</strong> ${escapeHtml(bet.note)}</div>`
@@ -8040,7 +8120,7 @@ function renderTable() {
         }
         html += `
             <tr>
-                <td>${idx+1}</td>
+                <td>${bets.indexOf(bet)+1}</td>
                 <td style="max-width:320px;font-size:12px;">${gameLines}${noteHtml}</td>
                 <td style="text-align:center;">${escapeHtml(passLabels) || '—'}</td>
                 <td style="text-align:center;">${bet.totalUnits || 0}</td>
