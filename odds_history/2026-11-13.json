@@ -2,6 +2,13 @@
   "date": "2026-11-13",
   "schedule": [
     {
+      "home": "新加坡",
+      "away": "巴拉圭",
+      "league": "国际赛",
+      "matchId": "2042726",
+      "matchNumStr": "周五001"
+    },
+    {
       "home": "摩尔多瓦",
       "away": "哈萨克",
       "league": "欧国联",
@@ -70,11 +77,6 @@
       "league": "国际赛",
       "matchId": "2042736",
       "matchNumStr": "周五011"
-    },
-    {
-      "home": "新加坡",
-      "away": "巴拉圭",
-      "league": ""
     }
   ],
   "odds": {
@@ -856,7 +858,8 @@
       },
       "matchId": "5545983",
       "matchNumStr": "周五001",
-      "matchNo": "1"
+      "matchNo": "1",
+      "league": "国际赛"
     }
   }
 }
