@@ -2000,7 +2000,12 @@
     </div>
 
     <!-- ===== 状态筛选 ===== -->
-    <div class="status-filter">
+    <div class="status-filter" style="flex-wrap:wrap;">
+        <label for="betDateFrom">投注日期：</label>
+        <input type="date" id="betDateFrom" aria-label="投注开始日期" onchange="renderAll()" />
+        <span style="font-size:12px;color:#6b7280;">至</span>
+        <input type="date" id="betDateTo" aria-label="投注结束日期" onchange="renderAll()" />
+        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('betDateFrom').value='';document.getElementById('betDateTo').value='';renderAll();">清除日期</button>
         <label for="statusFilter">🔍 状态筛选：</label>
         <select id="statusFilter" onchange="renderTable()">
             <option value="all">全部</option>
@@ -2016,6 +2021,7 @@
             <thead>
                 <tr>
                     <th style="width:32px;">#</th>
+                    <th style="text-align:center;">投注日期</th>
                     <th>场次详情</th>
                     <th style="text-align:center;">过关方式</th>
                     <th style="text-align:center;">注数</th>
@@ -2094,8 +2100,13 @@
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">从下拉选择预设人员或选择“自定义”手动输入</div>
             </div>
             <div class="form-group">
+                <label for="betDate">投注日期</label>
+                <input type="date" id="betDate" />
+            </div>
+            <div class="form-group">
                 <label>场次列表 <span style="font-weight:400;color:#6b7280;">(比分、总进球可添加多个选项)</span></label>
                 <div class="schedule-loader">
+                    <label for="scheduleDate" style="font-size:13px;color:#374151;">赛程日期</label>
                     <input type="date" id="scheduleDate" />
                     <button type="button" class="btn btn-cyan btn-sm" onclick="loadSchedule(false)">📅 加载比赛</button>
                     <button type="button" class="btn btn-outline btn-sm" style="background:#fef2f2;border-color:#fca5a5;color:#dc2626;" onclick="clearAllGames()">🗑 清空</button>
@@ -7624,6 +7635,8 @@ function editBet(id) {
     document.getElementById('modalTitle').textContent = '编辑投注记录';
     document.getElementById('modalSubmitBtn').textContent = '更新';
     document.getElementById('editId').value = id;
+    const betDate = bet.betDate || (bet.createdAt ? bet.createdAt.slice(0, 10) : '') || bet.matchDate || (bet.games || []).find(g => g.date)?.date || '';
+    if (betDate) document.getElementById('betDate').value = betDate;
     document.getElementById('betNote').value = typeof bet.note === 'string' ? bet.note : '';
     document.getElementById('gameListContainer').innerHTML = '';
     if (bet.games && bet.games.length > 0) {
@@ -7675,6 +7688,7 @@ function saveBet(e) {
     const totalAmount = parseFloat(document.getElementById('amountInput').value) || 0;
     const totalUnits = totalAmount / 2 || 0;
     const data = {
+        betDate: document.getElementById('betDate').value,
         passCombos: combos,
         persons: persons,
         totalUnits: Math.round(totalUnits),
@@ -7919,6 +7933,16 @@ function getLeagueFilteredBets() {
     const league = selected === 'unclassified' ? '' : selected.slice(7);
     return bets.filter(bet => (bet.games || []).some(g => (g.league || '').trim() === league));
 }
+function getDateFilteredBets(sourceBets) {
+    const fromDate = document.getElementById('betDateFrom')?.value || '';
+    const toDate = document.getElementById('betDateTo')?.value || '';
+    if (!fromDate && !toDate) return sourceBets;
+    return sourceBets.filter(bet => {
+        const date = bet.betDate || (bet.createdAt ? bet.createdAt.slice(0, 10) : '') || bet.matchDate || '';
+        if (!date) return false;
+        return (!fromDate || date >= fromDate) && (!toDate || date <= toDate);
+    });
+}
 function renderLeagueFilter() {
     const select = document.getElementById('leagueFilter');
     const previous = select.value;
@@ -7952,7 +7976,7 @@ function renderAll() {
     renderTable();
 }
 function renderStats() {
-    const visibleBets = getLeagueFilteredBets();
+    const visibleBets = getDateFilteredBets(getLeagueFilteredBets());
     const totalBets = visibleBets.length;
     const totalAmount = visibleBets.reduce((s, b) => s + (b.totalAmount || 0), 0);
     const totalWin = visibleBets.reduce((s, b) => s + (b.winAmount || 0), 0);
@@ -7965,7 +7989,7 @@ function renderStats() {
     netEl.style.color = netProfit >= 0 ? '#2d6a4f' : '#e94560';
 }
 function renderPersonSummary() {
-    const visibleBets = getLeagueFilteredBets();
+    const visibleBets = getDateFilteredBets(getLeagueFilteredBets());
     const container = document.getElementById('personSummaryContainer');
     if (visibleBets.length === 0) {
         container.innerHTML = '<div style="color:#9ca3af;font-size:14px;padding:8px 0;">暂无投注记录</div>';
@@ -7994,7 +8018,7 @@ function renderPersonSummary() {
     container.innerHTML = html;
 }
 function renderPersonDetail() {
-    const visibleBets = getLeagueFilteredBets();
+    const visibleBets = getDateFilteredBets(getLeagueFilteredBets());
     const container = document.getElementById('personDetailContainer');
     const filterType = document.getElementById('detailFilterType').value;
     const filterVal = document.getElementById('detailFilterValue').value.trim().toLowerCase();
@@ -8050,16 +8074,16 @@ function renderPersonDetail() {
     container.innerHTML = html;
 }
 function renderCount() {
-    const visibleBets = getLeagueFilteredBets();
+    const visibleBets = getDateFilteredBets(getLeagueFilteredBets());
     document.getElementById('recordCount').textContent = '共 ' + visibleBets.length + ' 条记录';
 }
 function renderTable() {
-    const visibleBets = getLeagueFilteredBets();
+    const visibleBets = getDateFilteredBets(getLeagueFilteredBets());
     const filterValue = document.getElementById('statusFilter').value;
     const filteredBets = filterValue === 'all' ? visibleBets : visibleBets.filter(b => b.status === filterValue);
     const tbody = document.getElementById('betTableBody');
     if (filteredBets.length === 0) {
-        tbody.innerHTML = `<tr class="empty-row"><td colspan="11">暂无匹配的记录</td></tr>`;
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="12">暂无匹配的记录</td></tr>`;
         return;
     }
     let html = '';
@@ -8121,6 +8145,7 @@ function renderTable() {
         html += `
             <tr>
                 <td>${bets.indexOf(bet)+1}</td>
+                <td style="text-align:center;white-space:nowrap;">${escapeHtml(bet.betDate || (bet.createdAt ? bet.createdAt.slice(0, 10) : '') || bet.matchDate || '—')}</td>
                 <td style="max-width:320px;font-size:12px;">${gameLines}${noteHtml}</td>
                 <td style="text-align:center;">${escapeHtml(passLabels) || '—'}</td>
                 <td style="text-align:center;">${bet.totalUnits || 0}</td>
@@ -8352,12 +8377,14 @@ async function init() {
     // 各日期输入框的默认值：
     //   batchScheduleDate  赛果录入 → 当日
     //   oddsDate           赔率管理 → 当日
-    //   scheduleDate       添加投注 → 当日
+    //   scheduleDate       场次列表筛选 → 当日
+    //   betDate            投注记录日期 → 当日
     //   aiScheduleDate     AI预测   → 当日
     const dateDefaults = {
         'batchScheduleDate': todayStr,
         'oddsDate': todayStr,
         'scheduleDate': todayStr,
+        'betDate': todayStr,
         'aiScheduleDate': todayStr
     };
     Object.keys(dateDefaults).forEach(id => {
